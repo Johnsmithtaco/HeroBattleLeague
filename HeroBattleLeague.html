@@ -1,0 +1,613 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Hero Battle League (Prototype)</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; background:#0b1220; color:#e7ecf3; }
+    header { padding: 12px 16px; background:#0f1a33; border-bottom:1px solid #223; position: sticky; top:0; z-index: 5;}
+    h1 { margin:0; font-size: 18px; }
+    .container { display:flex; gap:16px; padding:16px; flex-wrap: wrap; }
+    .panel { background:#111a2e; border:1px solid #253045; border-radius:12px; padding:12px; flex:1 1 360px; min-width:320px; }
+    .row { display:flex; gap:8px; align-items:center; flex-wrap: wrap;}
+    .tag { padding:2px 8px; border-radius:999px; font-size:12px; border:1px solid #3a4966; background:#0c1426; }
+    button { background:#1e2a44; color:#e7ecf3; border:1px solid #3a4966; padding:8px 12px; border-radius:8px; cursor:pointer; }
+    button:disabled { opacity:.5; cursor:not-allowed;}
+    select, input { background:#0c1426; color:#e7ecf3; border:1px solid #3a4966; padding:8px; border-radius:8px; }
+    .team { display:flex; gap:8px; flex-wrap:wrap; }
+    .card { border:1px solid #314260; border-radius:10px; padding:10px; width:220px; background:#0c1426; }
+    .card h3 { margin: 0 0 6px 0; font-size: 16px; }
+    .bar { height:12px; background:#26324a; border-radius:8px; overflow:hidden; }
+    .bar > div { height:100%; background:#64d2ff; width:50%; transition: width .2s linear; }
+    .energy { background:#2a3d2a; }
+    .energy > div { background:#8bfd8b; }
+    .tiny { font-size:12px; opacity:.9; }
+    .log { height:260px; overflow:auto; background:#0b1326; border:1px solid #243453; border-radius:8px; padding:8px; }
+    .pill { padding:2px 6px; border:1px solid #3a4966; border-radius:999px; font-size:12px; }
+    .grid { display:grid; grid-template-columns: repeat(2, 1fr); gap:12px; }
+    .center { text-align:center; }
+    .muted { opacity:.7; }
+    .footer { padding:8px 16px; font-size:12px; color:#b8c3d9; opacity:.8; }
+    .shield { width: 18px; height: 18px; border:2px solid #64d2ff; border-radius:4px; display:inline-block; margin-right:4px;}
+    .shield.down { opacity:.25; }
+    .cta { background:#2b8cff; border-color:#2b8cff; color:white; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Hero Battle League (Prototype)</h1>
+  </header>
+
+  <div class="container">
+    <div class="panel" id="disclaimer">
+      <h2>Quick note on IP</h2>
+      <p class="tiny">This build uses <b>original characters</b> only. Feel free to reskin with your own names/stats inside the <code>heroes</code> array in the source.</p>
+    </div>
+
+    <div class="panel" id="setup">
+      <h2>1) Pick Your Team (3)</h2>
+      <div class="team" id="roster"></div>
+      <p class="tiny muted">Tip: Tap a card to add/remove it from your team. Or click <b>Auto Pick</b>.</p>
+      <div class="row">
+        <button id="autoTeam">Auto Pick</button>
+        <button id="startMatch" class="cta">Start Match vs AI</button>
+      </div>
+      <p class="tiny muted" id="setupMsg"></p>
+    </div>
+
+    <div class="panel" id="match" style="display:none;">
+      <h2>2) Battle</h2>
+      <div class="grid">
+        <div>
+          <h3>You</h3>
+          <div id="youUI"></div>
+          <div class="row tiny">
+            <div id="youShields"></div>
+            <span class="pill">Switch CD: <span id="youSwitchCD">0</span>s</span>
+          </div>
+        </div>
+        <div>
+          <h3>AI</h3>
+          <div id="aiUI"></div>
+          <div class="row tiny">
+            <div id="aiShields"></div>
+            <span class="pill">Switch CD: <span id="aiSwitchCD">0</span>s</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:10px;">
+        <button id="fastBtn">Fast Attack</button>
+        <button id="charged1Btn">Charged 1</button>
+        <button id="charged2Btn">Charged 2</button>
+        <button id="switchBtn">Switch</button>
+        <button id="queueShieldBtn">Queue Shield</button>
+      </div>
+
+      <div class="row tiny">
+        <span>Timer: <span id="timer">240</span>s</span>
+        <span class="pill">Turn: <span id="turn">0</span></span>
+        <span class="pill">Queued Action: <span id="qa">None</span></span>
+        <span class="pill">Shield Queued: <span id="sq">No</span></span>
+      </div>
+
+      <h3>Combat Log</h3>
+      <div class="log" id="log"></div>
+    </div>
+
+    <div class="panel" id="howto">
+      <h2>How it works</h2>
+      <ul class="tiny">
+        <li>Turn-based every 0.5s. Fast moves generate energy; charged moves spend it. You and AI have <b>2 shields</b>.</li>
+        <li>Switch cooldown 60s. Simple class effectiveness loop: advantage = 1.2× damage, resistance = 0.83×.</li>
+        <li>Win by KOing all three opponents or by having more HP left at timeout (240s).</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="footer center tiny">
+    Original heroes build • No external assets • Edit the <span class="pill">heroes</span> JSON in the source to customize.
+  </div>
+
+<script>
+/*** ------------------ DATA ------------------ ***/
+// Classes (simple rock-paper loop)
+const CLASS_EFFECT = {
+  Tech:     { strong: ["Mutant"], weak: ["Science"] },
+  Mystic:   { strong: ["Cosmic"], weak: ["Mutant"] },
+  Cosmic:   { strong: ["Skill"],  weak: ["Mystic"] },
+  Skill:    { strong: ["Science"],weak: ["Cosmic"] },
+  Science:  { strong: ["Tech"],   weak: ["Skill"] },
+  Mutant:   { strong: ["Mystic"], weak: ["Tech"] }
+};
+const EFFECTIVE = 1.2;
+const RESIST    = 0.83;
+
+// Original, non-licensed heroes
+const heroes = [
+  {
+    id: "volt_sentinel",
+    name: "Volt Sentinel",
+    class: "Tech",
+    stats: { atk: 180, def: 160, hp: 160 },
+    fast:  { name:"Pulse Shot", power: 4, energyGain: 8, cooldown: 1 },
+    charged: [
+      { name:"Missile Salvo", power: 65, energyCost: 45, debuff:null },
+      { name:"Overcharge Beam", power: 90, energyCost: 55, debuff:null }
+    ]
+  },
+  {
+    id: "aegis_atom",
+    name: "Aegis Atom",
+    class: "Science",
+    stats: { atk: 160, def: 170, hp: 170 },
+    fast:  { name:"Kinetic Jab", power: 3, energyGain: 9, cooldown: 1 },
+    charged: [
+      { name:"Inertial Net", power: 60, energyCost: 45, debuff:{ target:"opp", stat:"atk", stages:-1, chance:1.0 } },
+      { name:"Momentum Kick", power: 45, energyCost: 35, debuff:null }
+    ]
+  },
+  {
+    id: "starflare",
+    name: "Starflare",
+    class: "Cosmic",
+    stats: { atk: 190, def: 155, hp: 165 },
+    fast:  { name:"Photon Tap", power: 3, energyGain: 10, cooldown: 1 },
+    charged: [
+      { name:"Nova Burst", power: 75, energyCost: 50, debuff:null },
+      { name:"Comet Fist", power: 55, energyCost: 40, debuff:null }
+    ]
+  },
+  {
+    id: "arc_sorcerer",
+    name: "Arc Sorcerer",
+    class: "Mystic",
+    stats: { atk: 165, def: 170, hp: 165 },
+    fast:  { name:"Glyph Swipe", power: 3, energyGain: 9, cooldown: 1 },
+    charged: [
+      { name:"Binding Sigils", power: 70, energyCost: 50, debuff:{ target:"opp", stat:"def", stages:-1, chance:0.5 } },
+      { name:"Time Ravel", power: 55, energyCost: 40, debuff:{ target:"self", stat:"def", stages:+1, chance:0.5 } }
+    ]
+  },
+  {
+    id: "nightclaw",
+    name: "Nightclaw",
+    class: "Skill",
+    stats: { atk: 170, def: 160, hp: 175 },
+    fast:  { name:"Razor Slash", power: 4, energyGain: 8, cooldown: 1 },
+    charged: [
+      { name:"Silent Pounce", power: 60, energyCost: 45, debuff:null },
+      { name:"Royal Rend", power: 80, energyCost: 55, debuff:null }
+    ]
+  },
+  {
+    id: "ravager_x",
+    name: "Ravager X",
+    class: "Mutant",
+    stats: { atk: 175, def: 155, hp: 185 },
+    fast:  { name:"Feral Slice", power: 4, energyGain: 8, cooldown: 1 },
+    charged: [
+      { name:"Frenzy Barrage", power: 65, energyCost: 45, debuff:null },
+      { name:"Adamant Rush", power: 85, energyCost: 60, debuff:null }
+    ],
+    passive: { regenEveryTurns: 6, amount: 3 }
+  }
+];
+
+function deepClone(o){ return JSON.parse(JSON.stringify(o)); }
+
+/*** ------------------ UTIL ------------------ ***/
+function effectivenessMultiplier(attackerClass, defenderClass) {
+  const eff = CLASS_EFFECT[attackerClass] || {strong:[], weak:[]};
+  if (eff.strong.includes(defenderClass)) return EFFECTIVE;
+  if (eff.weak.includes(defenderClass))   return RESIST;
+  return 1.0;
+}
+function clamp(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); }
+function pct(n, d){ return d<=0?0: Math.round((n/d)*100); }
+
+/*** ------------------ GAME CORE ------------------ ***/
+const TURN_SECONDS = 0.5;
+const SWITCH_COOLDOWN = 60; // seconds
+const MAX_SHIELDS = 2;
+const MATCH_TIME = 240;
+
+class Fighter {
+  constructor(hero) {
+    this.hero = deepClone(hero);
+    this.hpMax = hero.stats.hp;
+    this.hp = this.hpMax;
+    this.energy = 0;
+    this.atkStages = 0;
+    this.defStages = 0;
+    this.shields = MAX_SHIELDS;
+    this.switchCooldown = 0;
+    this.turnCooldown = 0; // fast move cadence
+  }
+  atkStat(){ return this.stageMult(this.hero.stats.atk, this.atkStages); }
+  defStat(){ return this.stageMult(this.hero.stats.def, this.defStages); }
+  stageMult(stat, stages){ const mult = 1 + 0.15 * stages; return Math.max(1, Math.round(stat * mult)); }
+}
+
+class Team {
+  constructor(list){
+    this.roster = list.map(h => new Fighter(h));
+    this.activeIndex = 0;
+  }
+  get active(){ return this.roster[this.activeIndex]; }
+  aliveCount(){ return this.roster.filter(f => f.hp > 0).length; }
+  canSwitch(){ return this.roster.some((f,i)=> f.hp>0 && i!==this.activeIndex); }
+  nextAvailableIndex(){ for (let i=0;i<this.roster.length;i++){ if (this.roster[i].hp>0) return i; } return -1; }
+}
+
+class Battle {
+  constructor(teamYou, teamAI, logFn, uiFn){
+    this.you = new Team(teamYou);
+    this.ai  = new Team(teamAI);
+    this.timeLeft = MATCH_TIME;
+    this.turn = 0;
+    this.log = logFn;
+    this.ui = uiFn;
+    this.ended = false;
+  }
+  start(){ this.interval = setInterval(()=> this.tick(), TURN_SECONDS*1000); this.ui(); }
+  end(reason){
+    if (this.ended) return;
+    clearInterval(this.interval); this.ended = true;
+    const y = this.you.aliveCount(), a = this.ai.aliveCount();
+    const msg = y>a ? "You win!" : a>y ? "AI wins!" : "Tie!";
+    this.log(`⏹️ Match over (${reason}). ${msg}`);
+    this.ui(true);
+  }
+  damageCalc(attacker, defender, movePower){
+    const atk = attacker.atkStat(), def = defender.defStat();
+    const base = Math.max(1, Math.floor((atk * movePower) / Math.max(1, def)));
+    const mult = effectivenessMultiplier(attacker.hero.class, defender.hero.class);
+    return Math.max(1, Math.floor(base * mult));
+  }
+  tryPassive(f){
+    if (!f.hero.passive) return;
+    const p = f.hero.passive;
+    if (p.regenEveryTurns && this.turn % p.regenEveryTurns === 0){
+      const healed = Math.min(p.amount, f.hpMax - f.hp);
+      if (healed>0){ f.hp += healed; this.log(`💚 ${f.hero.name} regenerates ${healed} HP`); }
+    }
+  }
+  applyDebuff(debuff, src, tgt){
+    if (!debuff) return;
+    if (Math.random() > (debuff.chance ?? 1)) return;
+    const amt = debuff.stages;
+    if (debuff.target === "opp"){
+      if (debuff.stat === "atk"){ tgt.atkStages += amt; }
+      if (debuff.stat === "def"){ tgt.defStages += amt; }
+      this.log(`🔻 ${tgt.hero.name} ${debuff.stat.toUpperCase()} ${amt>0? "rose":"fell"}`);
+    } else {
+      if (debuff.stat === "atk"){ src.atkStages += amt; }
+      if (debuff.stat === "def"){ src.defStages += amt; }
+      this.log(`🔺 ${src.hero.name} ${debuff.stat.toUpperCase()} ${amt>0? "rose":"fell"}`);
+    }
+  }
+  doFast(attacker, defender, isYou){
+    const mv = attacker.hero.fast;
+    const dmg = this.damageCalc(attacker, defender, mv.power);
+    defender.hp = Math.max(0, defender.hp - dmg);
+    attacker.energy = clamp(attacker.energy + mv.energyGain, 0, 100);
+    this.log(`${isYou?"🫵":"🤖"} ${attacker.hero.name} used ${mv.name} (${dmg})`);
+  }
+  doCharged(attacker, defender, mv, isYou){
+    let dmg = this.damageCalc(attacker, defender, mv.power);
+    let shielded = false;
+    const defenderWillShield = !isYou ? this.aiShieldLogic(defender, mv) : (window.youShieldQueued === true);
+    if (defenderWillShield && defender.shields>0){
+      defender.shields -= 1; shielded = true; dmg = 0; this.log(`🛡️ ${defender.hero.name} shielded!`);
+    }
+    defender.hp = Math.max(0, defender.hp - dmg);
+    if (!shielded) this.applyDebuff(mv.debuff, attacker, defender);
+    const who = isYou?"🫵":"🤖";
+    this.log(`${who} ${attacker.hero.name} used ${mv.name}${shielded?" (blocked)":" for "+dmg+" dmg"}`);
+    attacker.energy = Math.max(0, attacker.energy - mv.energyCost);
+    if (!isYou){ window.youShieldQueued = false; }
+  }
+  aiShieldLogic(defender, incoming){
+    const sc = (defender.hp / defender.hpMax) < 0.6 && incoming.power >= 60;
+    return sc || Math.random() < 0.3;
+  }
+  aiChooseAction(attacker, defender){
+    const charged = attacker.hero.charged.slice().sort((a,b)=> b.power - a.power);
+    for (const mv of charged){ if (attacker.energy >= mv.energyCost) return { type:"charged", move: mv }; }
+    const mult = effectivenessMultiplier(defender.hero.class, attacker.hero.class);
+    const badly = mult >= EFFECTIVE && attacker.switchCooldown <= 0 && this.teamHasBench(this.ai);
+    if (badly && Math.random() < 0.4){
+      const idx = this.pickBetterBench(this.ai, defender.hero.class);
+      if (idx !== null){ return { type:"switch", index: idx }; }
+    }
+    return { type:"fast" };
+  }
+  teamHasBench(team){ return team.roster.some((f,i)=> f.hp>0 && i!==team.activeIndex); }
+  pickBetterBench(team, enemyClass){
+    let bestIdx = null, bestScore = -999;
+    for (let i=0;i<team.roster.length;i++){
+      if (i===team.activeIndex) continue;
+      const f = team.roster[i]; if (f.hp<=0) continue;
+      const mult = effectivenessMultiplier(f.hero.class, enemyClass);
+      const score = (f.hp>0 ? 1:0) + (mult>1 ? 1:0);
+      if (score > bestScore){ bestScore = score; bestIdx = i; }
+    }
+    return bestIdx;
+  }
+  switchTo(team, index){
+    if (index<0 || index>=team.roster.length) return false;
+    if (team.roster[index].hp<=0) return false;
+    team.activeIndex = index; team.active.switchCooldown = SWITCH_COOLDOWN; return true;
+  }
+  faintReplace(team){
+    const idx = team.nextAvailableIndex();
+    if (idx >= 0){ this.switchTo(team, idx); return true; }
+    return false;
+  }
+  tick(){
+    if (this.ended) return;
+    this.turn++; this.timeLeft -= TURN_SECONDS;
+    if (this.timeLeft <= 0){ return this.end("time"); }
+    const Y = this.you.active, A = this.ai.active;
+    for (const f of [...this.you.roster, ...this.ai.roster]){
+      f.turnCooldown = Math.max(0, f.turnCooldown - TURN_SECONDS);
+      f.switchCooldown = Math.max(0, f.switchCooldown - TURN_SECONDS);
+    }
+    this.tryPassive(Y); this.tryPassive(A);
+    const youAction = this.consumeQueuedAction(Y);
+    const aiAction  = this.aiChooseAction(A, Y);
+    let queue = [];
+    const pri = t => t==="switch"?3 : t==="charged"?2 : 1;
+    queue.push({ who:"you", pri: pri(youAction.type), action:youAction });
+    queue.push({ who:"ai",  pri: pri(aiAction.type),  action:aiAction  });
+    queue.sort((x,y)=> y.pri - x.pri || (x.action.type==="charged"&&y.action.type==="charged" ? this.ai.active.atkStat()-this.you.active.atkStat() : 0));
+    for (const q of queue){
+      if (this.ended) return;
+      const isYou = q.who==="you";
+      const atk = isYou? this.you.active : this.ai.active;
+      const def = isYou? this.ai.active  : this.you.active;
+      if (atk.hp<=0) continue;
+      if (q.action.type==="switch"){
+        if (this.switchTo(isYou? this.you : this.ai, q.action.index)){
+          this.log(`${isYou?"🫵":"🤖"} switched to ${ (isYou?this.you:this.ai).active.hero.name }`);
+        }
+      } else if (q.action.type==="charged"){
+        const mv = q.action.move;
+        if (atk.energy >= mv.energyCost){
+          this.doCharged(atk, def, mv, isYou);
+        } else if (atk.turnCooldown<=0){
+          this.doFast(atk, def, isYou); atk.turnCooldown = atk.hero.fast.cooldown;
+        }
+      } else if (q.action.type==="fast"){
+        if (atk.turnCooldown<=0){
+          this.doFast(atk, def, isYou); atk.turnCooldown = atk.hero.fast.cooldown;
+        }
+      }
+      if (def.hp<=0){
+        this.log(`💥 ${def.hero.name} fainted!`);
+        const team = isYou? this.ai : this.you;
+        if (!this.faintReplace(team)){ return this.end("all fainted"); }
+        else { this.log(`↩️ ${isYou?"AI":"You"} sent out ${(team.active.hero.name)}`); }
+      }
+    }
+    this.ui();
+  }
+  consumeQueuedAction(Y){
+    let a = window._youQueuedAction || { type:"fast" };
+    if (a.type==="charged" && Y.energy < a.move.energyCost) a = { type:"fast" };
+    if (a.type==="switch"  && Y.switchCooldown>0) a = { type:"fast" };
+    window._youQueuedAction = null; return a;
+  }
+}
+
+/*** ------------------ UI ------------------ ***/
+const rosterDiv = document.getElementById("roster");
+const setupMsg = document.getElementById("setupMsg");
+const youUIDiv = document.getElementById("youUI");
+const aiUIDiv = document.getElementById("aiUI");
+const youShieldsDiv = document.getElementById("youShields");
+const aiShieldsDiv = document.getElementById("aiShields");
+const timerSpan = document.getElementById("timer");
+const turnSpan = document.getElementById("turn");
+const qaSpan = document.getElementById("qa");
+const sqSpan = document.getElementById("sq");
+const logDiv = document.getElementById("log");
+const startBtn = document.getElementById("startMatch");
+const autoBtn = document.getElementById("autoTeam");
+const fastBtn = document.getElementById("fastBtn");
+const c1Btn = document.getElementById("charged1Btn");
+const c2Btn = document.getElementById("charged2Btn");
+const switchBtn = document.getElementById("switchBtn");
+const queueShieldBtn = document.getElementById("queueShieldBtn");
+const youSwitchSpan = document.getElementById("youSwitchCD");
+const aiSwitchSpan = document.getElementById("aiSwitchCD");
+
+let picked = new Set();
+let battle = null;
+let yourTeam = [];
+let aiTeam   = [];
+window._youQueuedAction = null;
+window.youShieldQueued = false;
+
+function heroCard(h, selectable=true){
+  const chosen = picked.has(h.id);
+  const el = document.createElement("div");
+  el.className = "card";
+  el.innerHTML = `
+    <h3>${h.name}</h3>
+    <div class="row tiny"><span class="tag">${h.class}</span></div>
+    <div class="tiny">ATK ${h.stats.atk} • DEF ${h.stats.def} • HP ${h.stats.hp}</div>
+    <div class="tiny">Fast: ${h.fast.name} <span class="muted">(${h.fast.power}p/${h.fast.energyGain}e)</span></div>
+    <div class="tiny">C1: ${h.charged[0].name} <span class="muted">(${h.charged[0].power}/${h.charged[0].energyCost})</span></div>
+    <div class="tiny">C2: ${h.charged[1].name} <span class="muted">(${h.charged[1].power}/${h.charged[1].energyCost})</span></div>
+    ${ selectable ? `<div class="row" style="margin-top:6px;"><button>${ chosen? "Remove" : "Add" }</button></div>` : ``}
+  `;
+  if (selectable){
+    const btn = el.querySelector("button");
+    btn.addEventListener("click", ()=> {
+      if (!chosen && picked.size>=3) return;
+      if (chosen){ picked.delete(h.id); } else { picked.add(h.id); }
+      renderRoster();
+    });
+  }
+  return el;
+}
+
+function renderRoster(){
+  rosterDiv.innerHTML = "";
+  heroes.forEach(h => rosterDiv.appendChild(heroCard(h, true)));
+  setupMsg.textContent = picked.size===3 ? "Ready! Press Start Match." : "Pick 3 heroes (or press Auto Pick).";
+}
+
+function logLine(msg){
+  const p = document.createElement("div");
+  p.className="tiny";
+  p.textContent = msg;
+  logDiv.appendChild(p);
+  logDiv.scrollTop = logDiv.scrollHeight;
+}
+
+function makeBars(f){
+  const hpPct = pct(f.hp, f.hpMax);
+  const enPct = pct(f.energy, 100);
+  return `
+    <div class="tiny">${f.hero.name} • ${f.hero.class}</div>
+    <div class="bar"><div style="width:${hpPct}%"></div></div>
+    <div class="tiny">HP ${f.hp}/${f.hpMax} (${hpPct}%)</div>
+    <div class="bar energy"><div style="width:${enPct}%"></div></div>
+    <div class="tiny">Energy ${f.energy}/100</div>
+    <div class="tiny">Fast: ${f.hero.fast.name}</div>
+    <div class="tiny">Charged: ${f.hero.charged[0].name} • ${f.hero.charged[1].name}</div>
+  `;
+}
+
+function renderTeamPanel(div, team){
+  div.innerHTML = "";
+  const active = document.createElement("div");
+  active.className = "card";
+  active.innerHTML = `<h3>Active</h3>${makeBars(team.active)}`;
+  div.appendChild(active);
+  const benchWrap = document.createElement("div");
+  benchWrap.className = "row";
+  team.roster.forEach((f,i)=> {
+    const slot = document.createElement("div");
+    slot.className = "card";
+    slot.style.width = "180px";
+    slot.style.opacity = i===team.activeIndex ? "0.85" : "1";
+    slot.innerHTML = `<div class="tiny">${i===team.activeIndex?"(On field)": "(Bench)"}</div>${makeBars(f)}`;
+    benchWrap.appendChild(slot);
+  });
+  div.appendChild(benchWrap);
+}
+
+function renderShields(div, n){
+  div.innerHTML = "";
+  for (let i=0;i<MAX_SHIELDS;i++){
+    const s = document.createElement("span");
+    s.className = "shield" + (i < (MAX_SHIELDS-n) ? " down" : "");
+    div.appendChild(s);
+  }
+}
+
+function pickRandomTeam(){
+  const ids = heroes.map(h=>h.id);
+  const pick = new Set();
+  while (pick.size<3){ pick.add(ids[Math.floor(Math.random()*ids.length)]); }
+  return Array.from(pick).map(id => heroes.find(h=>h.id===id));
+}
+
+function ensureTeamPicked(){
+  if (picked.size !== 3){
+    picked = new Set(pickRandomTeam().map(h=>h.id));
+    renderRoster();
+    setupMsg.textContent = "Auto-picked a team for you. Press Start Match again if it didn't open.";
+  }
+}
+
+function startBattle(){
+  try{
+    ensureTeamPicked();
+    if (picked.size !== 3){
+      alert("Could not pick a full team automatically. Try again.");
+      return;
+    }
+    yourTeam = Array.from(picked).map(id => heroes.find(h=>h.id===id));
+    aiTeam = pickRandomTeam();
+    battle = new Battle(yourTeam, aiTeam, logLine, updateUI);
+    document.getElementById("match").style.display = "block";
+    logDiv.innerHTML = "";
+    window.youShieldQueued = false;
+    window._youQueuedAction = null;
+    updateUI();
+    battle.start();
+  } catch (e){
+    console.error(e);
+    alert("Something went wrong starting the match. Check the browser console for details.");
+  }
+}
+
+function cycleSwitchIndex(team){
+  const n = team.roster.length;
+  for (let step=1; step<n; step++){
+    const idx = (team.activeIndex + step) % n;
+    if (team.roster[idx].hp > 0) return idx;
+  }
+  return team.activeIndex;
+}
+
+function updateUI(final=false){
+  if (!battle) return;
+  renderTeamPanel(youUIDiv, battle.you);
+  renderTeamPanel(aiUIDiv, battle.ai);
+  renderShields(youShieldsDiv, battle.you.active.shields);
+  renderShields(aiShieldsDiv, battle.ai.active.shields);
+  document.getElementById("youSwitchCD").textContent = Math.ceil(battle.you.active.switchCooldown);
+  document.getElementById("aiSwitchCD").textContent = Math.ceil(battle.ai.active.switchCooldown);
+  timerSpan.textContent = Math.ceil(battle.timeLeft);
+  turnSpan.textContent = battle.turn;
+  qaSpan.textContent = window._youQueuedAction ? window._youQueuedAction.type.toUpperCase() : "None";
+  sqSpan.textContent = window.youShieldQueued ? "Yes" : "No";
+  const disabled = final || battle.ended || battle.you.active.hp<=0;
+  fastBtn.disabled = disabled;
+  c1Btn.disabled = disabled;
+  c2Btn.disabled = disabled;
+  switchBtn.disabled = disabled || battle.you.active.switchCooldown>0 || !battle.you.canSwitch();
+  queueShieldBtn.disabled = final || battle.ended || battle.you.active.shields<=0;
+}
+
+function queueActionFast(){ window._youQueuedAction = { type:"fast" }; updateUI(); }
+function queueActionCharged(i){
+  const mv = battle.you.active.hero.charged[i];
+  window._youQueuedAction = { type:"charged", move: mv }; updateUI();
+}
+function queueSwitch(){
+  const idx = cycleSwitchIndex(battle.you);
+  if (idx !== battle.you.activeIndex){ window._youQueuedAction = { type:"switch", index: idx }; }
+  updateUI();
+}
+function queueShieldOnce(){
+  if (battle.you.active.shields<=0) return;
+  window.youShieldQueued = true; updateUI();
+}
+
+/*** ------------------ WIRE EVENTS ------------------ ***/
+autoBtn.addEventListener("click", ()=> {
+  picked = new Set(pickRandomTeam().map(h=>h.id));
+  renderRoster();
+});
+startBtn.addEventListener("click", startBattle);
+fastBtn.addEventListener("click", queueActionFast);
+c1Btn.addEventListener("click", ()=> queueActionCharged(0));
+c2Btn.addEventListener("click", ()=> queueActionCharged(1));
+switchBtn.addEventListener("click", queueSwitch);
+queueShieldBtn.addEventListener("click", queueShieldOnce);
+
+// initial
+renderRoster();
+</script>
+</body>
+</html>
